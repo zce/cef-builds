@@ -1,0 +1,56 @@
+--- a/cef/libcef/browser/osr/render_widget_host_view_osr.h
++++ b/cef/libcef/browser/osr/render_widget_host_view_osr.h
+@@ -135,6 +135,7 @@
+   void SetBackgroundColor(SkColor color) override;
+   std::optional<SkColor> GetBackgroundColor() override;
+   void UpdateBackgroundColor() override;
++  void UpdateScreenInfo() override;
+   std::optional<content::DisplayFeature> GetDisplayFeature() override;
+   void DisableDisplayFeatureOverrideForEmulation() override;
+   void OverrideDisplayFeatureForEmulation(
+--- a/cef/libcef/browser/osr/render_widget_host_view_osr.cc
++++ b/cef/libcef/browser/osr/render_widget_host_view_osr.cc
+@@ -502,6 +502,43 @@
+   return current_view_bounds_;
+ }
+ 
++void CefRenderWidgetHostViewOSR::UpdateScreenInfo() {
++  // Chromium's RenderWidgetHostViewBase::UpdateScreenInfo() overrides the
++  // device scale factor with the preferred scale of the native window on
++  // platforms with per-window scaling (Ozone/Wayland). An OSR view has no
++  // native window, so that lookup falls back to 1.0 and clobbers the scale
++  // supplied by the embedder via CefRenderHandler::GetScreenInfo(). Keep the
++  // embedder's screen info here, matching the rest of the base implementation.
++  bool force_sync_visual_properties = false;
++  if (IsPopupWidget()) {
++    if (host()) {
++      force_sync_visual_properties = true;
++      host()->SendScreenRects();
++    }
++  } else if (host() && host()->delegate()) {
++    host()->delegate()->SendScreenRects();
++  }
++
++  auto new_screen_infos = GetNewScreenInfosForUpdate();
++  new_screen_infos.mutable_current().handwriting_radius = handwriting_radius_;
++
++  if (scale_override_for_capture_ != 1.0f) {
++    new_screen_infos.mutable_current().device_scale_factor *=
++        scale_override_for_capture_;
++  }
++
++  if (screen_infos_ == new_screen_infos && !force_sync_visual_properties &&
++      has_updated_screen_info_) {
++    return;
++  }
++
++  has_updated_screen_info_ = true;
++  screen_infos_ = std::move(new_screen_infos);
++  if (host()) {
++    host()->NotifyScreenInfoChanged();
++  }
++}
++
+ void CefRenderWidgetHostViewOSR::SetBackgroundColor(SkColor color) {
+   // The renderer will feed its color back to us with the first CompositorFrame.
+   // We short-cut here to show a sensible color before that happens.
